@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>nanoroute · Gemini Nano test</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #fafaf9;
+        --card: #fff;
+        --text: #1c1917;
+        --muted: #78716c;
+        --border: #e7e5e4;
+        --ok: #0f766e;
+        --ok-bg: #ccfbf1;
+        --bad: #b91c1c;
+        --bad-bg: #fee2e2;
+        --warn: #92400e;
+        --warn-bg: #fef3c7;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #0c0a09;
+          --card: #1c1917;
+          --text: #f5f5f4;
+          --muted: #a8a29e;
+          --border: #292524;
+          --ok: #5eead4;
+          --ok-bg: #134e4a;
+          --bad: #fca5a5;
+          --bad-bg: #450a0a;
+          --warn: #fcd34d;
+          --warn-bg: #451a03;
+        }
+      }
+      * { box-sizing: border-box; }
+      body { margin: 0; font: 15px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); }
+      main { max-width: 920px; margin: 0 auto; padding: 36px 20px 80px; }
+      h1 { font-size: 24px; margin: 0 0 4px; }
+      .sub { color: var(--muted); margin: 0 0 24px; }
+      .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 16px 18px; margin-bottom: 14px; }
+      .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+      button { font: inherit; color: inherit; background: transparent; border: 1px solid var(--border); border-radius: 8px; padding: 8px 14px; cursor: pointer; }
+      button.primary { border-color: var(--muted); font-weight: 600; }
+      button:disabled { opacity: 0.5; cursor: default; }
+      .badge { display: inline-block; border-radius: 999px; padding: 1px 9px; font-size: 13px; font-weight: 600; }
+      .ok { color: var(--ok); background: var(--ok-bg); }
+      .bad { color: var(--bad); background: var(--bad-bg); }
+      .warn { color: var(--warn); background: var(--warn-bg); }
+      .muted { color: var(--muted); }
+      table { width: 100%; border-collapse: collapse; font-size: 14px; }
+      th, td { text-align: left; padding: 7px 6px; border-bottom: 1px solid var(--border); vertical-align: top; }
+      th { color: var(--muted); font-weight: 500; }
+      td.out { max-width: 380px; white-space: pre-wrap; word-break: break-word; }
+      pre { white-space: pre-wrap; word-break: break-word; font-size: 12px; max-height: 260px; overflow: auto; margin: 0; }
+      #summary { font-size: 18px; font-weight: 600; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>nanoroute · real Gemini Nano test</h1>
+      <p class="sub">Runs the nanoroute-ai SDK against the AI model built into this browser. Everything runs locally; nothing is sent anywhere.</p>
+
+      <div class="card">
+        <div class="row" style="justify-content: space-between">
+          <strong>Environment</strong>
+          <button id="download" hidden>Download Gemini Nano</button>
+        </div>
+        <table id="env" style="margin-top: 8px"></table>
+      </div>
+
+      <div class="card">
+        <div class="row">
+          <button id="run" class="primary">Run tests</button>
+          <button id="copy" disabled>Copy results</button>
+          <span id="summary" class="muted">Not run yet</span>
+        </div>
+      </div>
+
+      <div class="card">
+        <table>
+          <thead><tr><th>#</th><th>Test</th><th>Result</th><th>Ran on</th><th>ms</th><th>Output / reason</th></tr></thead>
+          <tbody id="results"></tbody>
+        </table>
+      </div>
+
+      <div class="card">
+        <div class="muted" style="margin-bottom: 6px">Raw results (JSON)</div>
+        <pre id="json">{}</pre>
+      </div>
+    </main>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

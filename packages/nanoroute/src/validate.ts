@@ -40,7 +40,9 @@ export function matchLabel(raw: string, labels: readonly string[]): string {
   if (exact !== undefined) return exact;
 
   // Tolerate a short sentence that mentions exactly one label as a whole word.
-  const mentioned = labels.filter((l) => new RegExp(`(^|[^\\p{L}\\p{N}_-])${escapeRegExp(l.toLowerCase())}($|[^\\p{L}\\p{N}_-])`, "u").test(lower));
+  const mentioned = labels.filter((l) =>
+    new RegExp(`(^|[^\\p{L}\\p{N}_-])${escapeRegExp(l.toLowerCase())}($|[^\\p{L}\\p{N}_-])`, "u").test(lower),
+  );
   if (mentioned.length === 1 && cleaned.length <= 80) return mentioned[0]!;
 
   throw new AttemptError("invalid-output", `Output "${truncate(raw, 60)}" is not one of the allowed labels`);
@@ -50,7 +52,7 @@ export function matchLabel(raw: string, labels: readonly string[]): string {
 export function parseJsonLoose(raw: string): unknown {
   const text = raw.trim();
   const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(text);
-  const candidates = [fenced?.[1], text, sliceOuterJson(text)].filter((c): c is string => Boolean(c && c.trim()));
+  const candidates = [fenced?.[1], text, sliceOuterJson(text)].filter((c): c is string => Boolean(c?.trim()));
   for (const candidate of candidates) {
     try {
       return JSON.parse(candidate.trim());

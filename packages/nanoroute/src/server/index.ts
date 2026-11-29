@@ -1,5 +1,5 @@
 export { createHandler, type HandlerOptions } from "./handler.js";
-export { toNodeHandler } from "./node.js";
+export { toNodeHandler, type NodeHandlerOptions, type NodeLikeRequest, type NodeLikeResponse } from "./node.js";
 export {
   openaiCompatible,
   anthropic,

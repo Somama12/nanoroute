@@ -7,7 +7,7 @@ export default defineConfig({
     cloud: "src/providers/cloud.ts",
     server: "src/server/index.ts",
   },
-  format: ["esm"],
+  format: ["esm", "cjs"],
   dts: true,
   clean: true,
   sourcemap: true,

@@ -25,6 +25,32 @@ export interface CloudOptions {
   tasks?: readonly TaskName[];
   /** Custom fetch (testing, SSR, proxies). Default: global fetch. */
   fetch?: typeof fetch;
+  /** Retries for network errors, 408, 429 and 5xx responses. Default 1. */
+  retries?: number;
+}
+
+const RETRYABLE = new Set([408, 429, 500, 502, 503, 504]);
+
+function sleep(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) return reject(signal.reason);
+    const t = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(t);
+      reject(signal.reason);
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+/** Delay before retry `attempt` (0-based), honoring a short Retry-After. */
+function backoff(attempt: number, res?: Response): number {
+  const retryAfter = Number(res?.headers.get("retry-after"));
+  if (Number.isFinite(retryAfter) && retryAfter > 0) return Math.min(retryAfter * 1000, 2000);
+  return 250 * 2 ** attempt + Math.random() * 100;
 }
 
 export function cloud(options: CloudOptions): Provider {
@@ -33,14 +59,36 @@ export function cloud(options: CloudOptions): Provider {
   const allowed = options.tasks ? new Set(options.tasks) : undefined;
   const doFetch = (...args: Parameters<typeof fetch>) => (options.fetch ?? globalThis.fetch)(...args);
 
+  const retries = Math.max(0, options.retries ?? 1);
+
   async function post(req: TaskRequest, ctx: RunContext, stream: boolean): Promise<Response> {
     const extra = typeof options.headers === "function" ? await options.headers() : options.headers;
-    const res = await doFetch(options.endpoint, {
+    const init: RequestInit = {
       method: "POST",
-      headers: { "content-type": "application/json", accept: stream ? "application/x-ndjson" : "application/json", ...extra },
+      headers: {
+        "content-type": "application/json",
+        accept: stream ? "application/x-ndjson" : "application/json",
+        ...extra,
+      },
       body: JSON.stringify({ task: req.task, input: req.input, options: req.options, stream }),
       signal: ctx.signal,
-    });
+    };
+
+    let res: Response | undefined;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        res = await doFetch(options.endpoint, init);
+      } catch (err) {
+        // Network failure (offline, DNS, reset). Aborts are not retried.
+        if (ctx.signal.aborted || attempt >= retries) throw err;
+        await sleep(backoff(attempt), ctx.signal);
+        continue;
+      }
+      if (res.ok || !RETRYABLE.has(res.status) || attempt >= retries) break;
+      await res.body?.cancel().catch(() => {});
+      await sleep(backoff(attempt, res), ctx.signal);
+    }
+
     if (!res.ok) {
       let message = `${res.status} ${res.statusText}`.trim();
       try {
@@ -78,8 +126,7 @@ export function cloud(options: CloudOptions): Provider {
           const chunk = await reader.read();
           if (chunk.done) break;
           buffer += chunk.value;
-          let nl: number;
-          while ((nl = buffer.indexOf("\n")) >= 0) {
+          for (let nl = buffer.indexOf("\n"); nl >= 0; nl = buffer.indexOf("\n")) {
             const line = buffer.slice(0, nl).trim();
             buffer = buffer.slice(nl + 1);
             if (!line) continue;

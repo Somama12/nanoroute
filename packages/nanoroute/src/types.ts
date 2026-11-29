@@ -94,13 +94,7 @@ export interface Provider {
   prepare?(opts: { signal?: AbortSignal; onProgress?: (fraction: number) => void }): Promise<void>;
 }
 
-export type FallbackReason =
-  | "unsupported"
-  | "unavailable"
-  | "input-too-large"
-  | "error"
-  | "timeout"
-  | "invalid-output";
+export type FallbackReason = "unsupported" | "unavailable" | "input-too-large" | "error" | "timeout" | "invalid-output";
 
 export interface Attempt {
   provider: string;

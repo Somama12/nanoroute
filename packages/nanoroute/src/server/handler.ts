@@ -56,15 +56,13 @@ export function createHandler(options: HandlerOptions): (request: Request) => Pr
     const declared = Number(request.headers.get("content-length") ?? "0");
     if (declared > maxBodyBytes) return error(413, "payload_too_large", "Request body is too large");
 
-    let raw: string;
+    let raw: string | null;
     try {
-      raw = await request.text();
+      raw = await readBodyCapped(request, maxBodyBytes);
     } catch {
       return error(400, "bad_request", "Could not read request body");
     }
-    if (new TextEncoder().encode(raw).length > maxBodyBytes) {
-      return error(413, "payload_too_large", "Request body is too large");
-    }
+    if (raw === null) return error(413, "payload_too_large", "Request body is too large");
 
     let body: unknown;
     try {
@@ -81,14 +79,15 @@ export function createHandler(options: HandlerOptions): (request: Request) => Pr
       throw err;
     }
 
-    if (!allowed.has(req.task)) return error(403, "task_not_allowed", `Task "${req.task}" is not enabled on this endpoint`);
+    if (!allowed.has(req.task))
+      return error(403, "task_not_allowed", `Task "${req.task}" is not enabled on this endpoint`);
     if (req.input.length > maxInputChars) {
       return error(413, "input_too_large", `Input exceeds ${maxInputChars} characters`);
     }
 
     const stream = (body as { stream?: unknown }).stream === true;
     if (stream && !TEXT_TASKS.has(req.task)) {
-      return error(400, "invalid_request", `Streaming is only supported for text tasks`);
+      return error(400, "invalid_request", "Streaming is only supported for text tasks");
     }
 
     options.onRequest?.({ task: req.task, inputChars: req.input.length, stream, request });
@@ -149,6 +148,31 @@ export function createHandler(options: HandlerOptions): (request: Request) => Pr
       headers: { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-store" },
     });
   };
+}
+
+/** Read the body as UTF-8, stopping early (null) once it exceeds `max` bytes, even without Content-Length. */
+async function readBodyCapped(request: Request, max: number): Promise<string | null> {
+  if (!request.body) return "";
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > max) {
+      await reader.cancel().catch(() => {});
+      return null;
+    }
+    chunks.push(value);
+  }
+  const all = new Uint8Array(size);
+  let offset = 0;
+  for (const c of chunks) {
+    all.set(c, offset);
+    offset += c.byteLength;
+  }
+  return new TextDecoder().decode(all);
 }
 
 function error(status: number, code: string, message: string, headers?: Record<string, string>): Response {

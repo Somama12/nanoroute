@@ -1,7 +1,17 @@
 {
-  "name": "nanoroute",
+  "name": "nanoroute-ai",
   "version": "0.1.0",
   "description": "Run AI tasks on built-in on-device models (Gemini Nano in Chrome, more coming) with automatic, validated cloud fallback.",
+  "author": "Sahil Siddiqui",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Somama12/nanoroute.git",
+    "directory": "packages/nanoroute"
+  },
+  "homepage": "https://github.com/Somama12/nanoroute#readme",
+  "bugs": {
+    "url": "https://github.com/Somama12/nanoroute/issues"
+  },
   "type": "module",
   "sideEffects": false,
   "license": "MIT",
@@ -9,45 +19,91 @@
     "ai",
     "llm",
     "on-device",
-    "gemini-nano",
     "edge-ai",
+    "gemini-nano",
+    "chrome-built-in-ai",
+    "prompt-api",
     "hybrid-ai",
-    "router"
+    "local-first",
+    "router",
+    "fallback"
   ],
-  "files": [
-    "dist"
-  ],
+  "files": ["dist", "README.md", "LICENSE"],
   "exports": {
     ".": {
-      "types": "./dist/index.d.ts",
-      "import": "./dist/index.js"
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
     },
     "./chrome": {
-      "types": "./dist/chrome.d.ts",
-      "import": "./dist/chrome.js"
+      "import": {
+        "types": "./dist/chrome.d.ts",
+        "default": "./dist/chrome.js"
+      },
+      "require": {
+        "types": "./dist/chrome.d.cts",
+        "default": "./dist/chrome.cjs"
+      }
     },
     "./cloud": {
-      "types": "./dist/cloud.d.ts",
-      "import": "./dist/cloud.js"
+      "import": {
+        "types": "./dist/cloud.d.ts",
+        "default": "./dist/cloud.js"
+      },
+      "require": {
+        "types": "./dist/cloud.d.cts",
+        "default": "./dist/cloud.cjs"
+      }
     },
     "./server": {
-      "types": "./dist/server.d.ts",
-      "import": "./dist/server.js"
-    }
+      "import": {
+        "types": "./dist/server.d.ts",
+        "default": "./dist/server.js"
+      },
+      "require": {
+        "types": "./dist/server.d.cts",
+        "default": "./dist/server.cjs"
+      }
+    },
+    "./package.json": "./package.json"
   },
   "scripts": {
     "build": "tsup",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "lint:package": "publint --strict && attw --pack .",
+    "prepack": "node -e \"require('fs').copyFileSync('../../README.md','README.md')\" && npm run build",
+    "prepublishOnly": "npm run typecheck && npm test"
   },
   "devDependencies": {
+    "@arethetypeswrong/cli": "^0.18.5",
+    "@biomejs/biome": "^1.9.4",
     "@types/node": "^22.0.0",
+    "publint": "^0.3.25",
     "tsup": "^8.0.0",
     "typescript": "^5.6.0",
     "vitest": "^2.1.0"
   },
   "engines": {
     "node": ">=20"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "typesVersions": {
+    "*": {
+      "chrome": ["./dist/chrome.d.ts"],
+      "cloud": ["./dist/cloud.d.ts"],
+      "server": ["./dist/server.d.ts"]
+    }
   }
 }

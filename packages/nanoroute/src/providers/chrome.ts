@@ -7,6 +7,7 @@
  *
  * Chrome docs: https://developer.chrome.com/docs/ai/built-in-apis
  */
+import { AttemptError } from "../errors.js";
 import { buildPrompt } from "../prompts.js";
 import type { Availability, Provider, RunContext, TaskRequest } from "../types.js";
 
@@ -29,15 +30,20 @@ export interface ChromeNanoOptions {
 // ---- Minimal structural types for Chrome's built-in AI globals -----------------------
 
 interface LMSession {
-  prompt(input: string, opts?: { signal?: AbortSignal; responseConstraint?: unknown }): Promise<string>;
+  prompt(
+    input: string,
+    opts?: { signal?: AbortSignal; responseConstraint?: unknown; omitResponseConstraintInput?: boolean },
+  ): Promise<string>;
   promptStreaming(input: string, opts?: { signal?: AbortSignal }): ReadableStream<string> | AsyncIterable<string>;
   clone?(opts?: { signal?: AbortSignal }): Promise<LMSession>;
   destroy(): void;
-  inputQuota?: number;
+  /** Current name for the context size. */
   contextWindow?: number;
+  /** Older name, still seen in some Chrome versions. */
+  inputQuota?: number;
 }
 interface Monitor {
-  addEventListener(type: "downloadprogress", cb: (e: { loaded: number }) => void): void;
+  addEventListener(type: "downloadprogress", cb: (e: { loaded: number; total?: number }) => void): void;
 }
 interface LanguageModelStatic {
   availability(opts?: object): Promise<Availability>;
@@ -51,7 +57,10 @@ interface LanguageModelStatic {
 }
 interface SummarizerInstance {
   summarize(input: string, opts?: { context?: string; signal?: AbortSignal }): Promise<string>;
-  summarizeStreaming(input: string, opts?: { context?: string; signal?: AbortSignal }): ReadableStream<string> | AsyncIterable<string>;
+  summarizeStreaming(
+    input: string,
+    opts?: { context?: string; signal?: AbortSignal },
+  ): ReadableStream<string> | AsyncIterable<string>;
   destroy(): void;
 }
 interface SummarizerStatic {
@@ -60,12 +69,24 @@ interface SummarizerStatic {
 }
 interface RewriterInstance {
   rewrite(input: string, opts?: { context?: string; signal?: AbortSignal }): Promise<string>;
-  rewriteStreaming(input: string, opts?: { context?: string; signal?: AbortSignal }): ReadableStream<string> | AsyncIterable<string>;
+  rewriteStreaming(
+    input: string,
+    opts?: { context?: string; signal?: AbortSignal },
+  ): ReadableStream<string> | AsyncIterable<string>;
   destroy(): void;
 }
 interface RewriterStatic {
   availability(opts?: object): Promise<Availability>;
   create(opts?: object): Promise<RewriterInstance>;
+}
+
+/** Chrome throws QuotaExceededError when the input doesn't fit the context window. */
+function asAttemptError(err: unknown): unknown {
+  const name = (err as { name?: string } | null)?.name;
+  if (name === "QuotaExceededError") {
+    return new AttemptError("input-too-large", "Input exceeds the on-device model's context window");
+  }
+  return err;
 }
 
 function g(): { LanguageModel?: LanguageModelStatic; Summarizer?: SummarizerStatic; Rewriter?: RewriterStatic } {
@@ -122,6 +143,36 @@ export function chromeNano(options: ChromeNanoOptions = {}): Provider & { dispos
 
   let reportedQuota: number | undefined;
   const baseSessions = new Map<string, Promise<LMSession>>();
+  const taskInstances = new Map<string, Promise<SummarizerInstance | RewriterInstance>>();
+
+  /** Summarizer/Rewriter instances are reusable across calls with the same options; creating them is slow. */
+  function taskInstance<T extends SummarizerInstance | RewriterInstance>(
+    key: string,
+    create: () => Promise<T>,
+  ): Promise<T> {
+    let pending = taskInstances.get(key);
+    if (!pending) {
+      if (taskInstances.size >= maxCached) {
+        const [oldestKey, oldest] = taskInstances.entries().next().value!;
+        taskInstances.delete(oldestKey);
+        oldest.then((i) => i.destroy()).catch(() => {});
+      }
+      pending = create();
+      taskInstances.set(key, pending);
+      pending.catch(() => taskInstances.delete(key));
+    }
+    return pending as Promise<T>;
+  }
+
+  function summarizer(req: Extract<TaskRequest, { task: "summarize" }>): Promise<SummarizerInstance> {
+    const opts = summarizerOptions(req);
+    return taskInstance(`s:${JSON.stringify(opts)}`, () => g().Summarizer!.create(opts));
+  }
+
+  function rewriter(req: Extract<TaskRequest, { task: "rewrite" }>): Promise<RewriterInstance> {
+    const opts = rewriterOptions(req);
+    return taskInstance(`r:${JSON.stringify(opts)}`, () => g().Rewriter!.create(opts));
+  }
 
   /** Which Chrome API handles this request. */
   function route(req: TaskRequest): "summarizer" | "rewriter" | "prompt" {
@@ -172,7 +223,7 @@ export function chromeNano(options: ChromeNanoOptions = {}): Provider & { dispos
       baseSessions.set(system, pending);
       pending.then(
         (s) => {
-          reportedQuota = s.inputQuota ?? s.contextWindow ?? reportedQuota;
+          reportedQuota = s.contextWindow ?? s.inputQuota ?? reportedQuota;
         },
         () => baseSessions.delete(system),
       );
@@ -190,6 +241,55 @@ export function chromeNano(options: ChromeNanoOptions = {}): Provider & { dispos
     return LM.create({ ...lmOptions, initialPrompts: [{ role: "system", content: system }], signal });
   }
 
+  async function runInner(req: TaskRequest, ctx: RunContext): Promise<string> {
+    const via = route(req);
+    const context = (req.options as { context?: string }).context;
+    if (via === "summarizer") {
+      const s = await summarizer(req as Extract<TaskRequest, { task: "summarize" }>);
+      return s.summarize(req.input, { context, signal: ctx.signal });
+    }
+    if (via === "rewriter") {
+      const r = await rewriter(req as Extract<TaskRequest, { task: "rewrite" }>);
+      return r.rewrite(req.input, { context, signal: ctx.signal });
+    }
+    const { system, user } = buildPrompt(req);
+    const s = await session(system, ctx.signal);
+    try {
+      const constraint = responseConstraint(req);
+      // The prompt already describes the schema/labels, so don't spend context on it twice.
+      return await s.prompt(
+        user,
+        constraint
+          ? { signal: ctx.signal, responseConstraint: constraint, omitResponseConstraintInput: true }
+          : { signal: ctx.signal },
+      );
+    } finally {
+      s.destroy();
+    }
+  }
+
+  async function* streamInner(req: TaskRequest, ctx: RunContext): AsyncGenerator<string> {
+    const via = route(req);
+    const context = (req.options as { context?: string }).context;
+    if (via === "summarizer") {
+      const s = await summarizer(req as Extract<TaskRequest, { task: "summarize" }>);
+      yield* iterate(s.summarizeStreaming(req.input, { context, signal: ctx.signal }));
+      return;
+    }
+    if (via === "rewriter") {
+      const r = await rewriter(req as Extract<TaskRequest, { task: "rewrite" }>);
+      yield* iterate(r.rewriteStreaming(req.input, { context, signal: ctx.signal }));
+      return;
+    }
+    const { system, user } = buildPrompt(req);
+    const s = await session(system, ctx.signal);
+    try {
+      yield* iterate(s.promptStreaming(user, { signal: ctx.signal }));
+    } finally {
+      s.destroy();
+    }
+  }
+
   return {
     id,
     location: "device",
@@ -203,9 +303,13 @@ export function chromeNano(options: ChromeNanoOptions = {}): Provider & { dispos
       try {
         switch (route(req)) {
           case "summarizer":
-            return normalize(await g().Summarizer!.availability(summarizerOptions(req as never)));
+            return normalize(
+              await g().Summarizer!.availability(summarizerOptions(req as Extract<TaskRequest, { task: "summarize" }>)),
+            );
           case "rewriter":
-            return normalize(await g().Rewriter!.availability(rewriterOptions(req as never)));
+            return normalize(
+              await g().Rewriter!.availability(rewriterOptions(req as Extract<TaskRequest, { task: "rewrite" }>)),
+            );
           case "prompt": {
             const LM = g().LanguageModel;
             return LM ? normalize(await LM.availability(lmOptions)) : "unavailable";
@@ -222,62 +326,17 @@ export function chromeNano(options: ChromeNanoOptions = {}): Provider & { dispos
       return estimateTokens(system + user) <= budget * 0.9;
     },
 
-    async run(req: TaskRequest, ctx: RunContext): Promise<string> {
-      const via = route(req);
-      const context = (req.options as { context?: string }).context;
-      if (via === "summarizer") {
-        const s = await g().Summarizer!.create({ ...summarizerOptions(req as never), signal: ctx.signal });
-        try {
-          return await s.summarize(req.input, { context, signal: ctx.signal });
-        } finally {
-          s.destroy();
-        }
-      }
-      if (via === "rewriter") {
-        const r = await g().Rewriter!.create({ ...rewriterOptions(req as never), signal: ctx.signal });
-        try {
-          return await r.rewrite(req.input, { context, signal: ctx.signal });
-        } finally {
-          r.destroy();
-        }
-      }
-      const { system, user } = buildPrompt(req);
-      const s = await session(system, ctx.signal);
-      try {
-        const constraint = responseConstraint(req);
-        return await s.prompt(user, constraint ? { signal: ctx.signal, responseConstraint: constraint } : { signal: ctx.signal });
-      } finally {
-        s.destroy();
-      }
+    run(req: TaskRequest, ctx: RunContext): Promise<string> {
+      return runInner(req, ctx).catch((err) => {
+        throw asAttemptError(err);
+      });
     },
 
     async *stream(req: TaskRequest, ctx: RunContext): AsyncGenerator<string> {
-      const via = route(req);
-      const context = (req.options as { context?: string }).context;
-      if (via === "summarizer") {
-        const s = await g().Summarizer!.create({ ...summarizerOptions(req as never), signal: ctx.signal });
-        try {
-          yield* iterate(s.summarizeStreaming(req.input, { context, signal: ctx.signal }));
-        } finally {
-          s.destroy();
-        }
-        return;
-      }
-      if (via === "rewriter") {
-        const r = await g().Rewriter!.create({ ...rewriterOptions(req as never), signal: ctx.signal });
-        try {
-          yield* iterate(r.rewriteStreaming(req.input, { context, signal: ctx.signal }));
-        } finally {
-          r.destroy();
-        }
-        return;
-      }
-      const { system, user } = buildPrompt(req);
-      const s = await session(system, ctx.signal);
       try {
-        yield* iterate(s.promptStreaming(user, { signal: ctx.signal }));
-      } finally {
-        s.destroy();
+        yield* streamInner(req, ctx);
+      } catch (err) {
+        throw asAttemptError(err);
       }
     },
 
@@ -288,16 +347,19 @@ export function chromeNano(options: ChromeNanoOptions = {}): Provider & { dispos
         ...lmOptions,
         signal,
         monitor(m) {
-          m.addEventListener("downloadprogress", (e) => onProgress?.(e.loaded));
+          m.addEventListener("downloadprogress", (e) => onProgress?.(e.total ? e.loaded / e.total : e.loaded));
         },
       });
-      reportedQuota = s.inputQuota ?? s.contextWindow ?? reportedQuota;
+      reportedQuota = s.contextWindow ?? s.inputQuota ?? reportedQuota;
       s.destroy();
     },
 
+    /** Free all cached on-device sessions (e.g. when your component unmounts). */
     dispose() {
       for (const pending of baseSessions.values()) pending.then((s) => s.destroy()).catch(() => {});
+      for (const pending of taskInstances.values()) pending.then((i) => i.destroy()).catch(() => {});
       baseSessions.clear();
+      taskInstances.clear();
     },
   };
 }

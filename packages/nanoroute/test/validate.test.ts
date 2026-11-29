@@ -13,7 +13,7 @@ describe("matchLabel", () => {
     expect(matchLabel(raw, labels)).toBe(expected);
   });
 
-  it.each(["work or personal", "unknown", "", "a ".repeat(60) + "work"])("rejects %j", (raw) => {
+  it.each(["work or personal", "unknown", "", `${"a ".repeat(60)}work`])("rejects %j", (raw) => {
     expect(() => matchLabel(raw, labels)).toThrow(AttemptError);
   });
 
@@ -63,7 +63,11 @@ describe("checkSchema", () => {
   it("requires required fields and honors additionalProperties: false", () => {
     expect(checkSchema({}, schema, "$")).toEqual(["$.name is required", "$.age is required"]);
     expect(
-      checkSchema({ a: 1, b: 2 }, { type: "object", properties: { a: { type: "number" } }, additionalProperties: false }, "$"),
+      checkSchema(
+        { a: 1, b: 2 },
+        { type: "object", properties: { a: { type: "number" } }, additionalProperties: false },
+        "$",
+      ),
     ).toEqual(["$.b is not allowed"]);
   });
 });
@@ -95,9 +99,11 @@ describe("buildPrompt", () => {
     expect(buildPrompt({ task: "extract", input: "t", options: { schema: { type: "object" } } }).user).toContain(
       '{"type":"object"}',
     );
-    expect(buildPrompt({ task: "summarize", input: "t", options: { context: "An email" } }).user).toMatch(/^Context: An email/);
-    expect(buildPrompt({ task: "summarize", input: "t", options: { format: "bullets", length: "short" } }).user).toContain(
-      "3 concise bullet points",
+    expect(buildPrompt({ task: "summarize", input: "t", options: { context: "An email" } }).user).toMatch(
+      /^Context: An email/,
     );
+    expect(
+      buildPrompt({ task: "summarize", input: "t", options: { format: "bullets", length: "short" } }).user,
+    ).toContain("3 concise bullet points");
   });
 });

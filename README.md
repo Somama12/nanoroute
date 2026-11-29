@@ -1,115 +1,166 @@
 # nanoroute
 
-**Most AI requests don't need a data center.** nanoroute runs AI tasks on the model already built into the user's device when it can, and falls back to your cloud model when it can't. You write one line of code.
+[![CI](https://github.com/Somama12/nanoroute/actions/workflows/ci.yml/badge.svg)](https://github.com/Somama12/nanoroute/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/Somama12/nanoroute/blob/main/LICENSE)
+
+**Most AI requests don't need a data center.** nanoroute runs AI tasks on the model already built into the user's browser when it can, and falls back to your cloud model when it can't. You write one line of code.
 
 ```ts
 const { output, ranOn } = await ai.summarize(email);
-// ranOn === "device"  → Gemini Nano in Chrome, $0, data never left the laptop
-// ranOn === "cloud"   → your server's model, same API, same result shape
+// ranOn === "device" → Gemini Nano in Chrome: $0, instant, the text never left the laptop
+// ranOn === "cloud"  → your server's model: same API, same result shape
 ```
 
-- **Private by default.** `policy: "device-only"` guarantees data never leaves the device.
-- **Validated fallback.** If the local model errors, times out, or returns bad output (invalid JSON, a label that doesn't exist), nanoroute retries on the cloud automatically.
-- **No API keys in the browser.** Cloud calls go through a small handler on your server.
-- **Tiny.** The client SDK is about 8 KB gzipped, with zero runtime dependencies.
+| Chrome with Gemini Nano | Safari, Firefox, phones, older laptops |
+|---|---|
+| ![Demo running on-device](https://raw.githubusercontent.com/Somama12/nanoroute/main/docs/demo-device.png) | ![Demo falling back to the cloud](https://raw.githubusercontent.com/Somama12/nanoroute/main/docs/demo-cloud.png) |
 
-> Status: v0.1, early. Web only (Chrome's built-in Gemini Nano + any cloud model). Apple, Android and Windows providers are on the roadmap.
+<sub>The included demo app. The on-device screenshot uses Chrome's built-in AI APIs with a simulated model, as in the browser tests.</sub>
 
-## How it works
+## Why
 
+- **Lower AI bills.** Every request that runs on the user's device costs you nothing.
+- **Private by default.** With `policy: "device-only"`, data is guaranteed never to leave the device.
+- **Never worse than cloud-only.** If the local model is missing, too small, slow, or returns a bad answer (invalid JSON, a label you didn't allow), nanoroute retries in the cloud automatically.
+- **Secure.** Model API keys stay on your server. The browser never sees them.
+- **Small.** About 7 KB minified and gzipped on the client, with zero runtime dependencies. ESM and CommonJS, fully typed.
+
+## Install
+
+```bash
+npm install nanoroute-ai
 ```
-your app ──► ai.summarize() ──► router ──► on-device model (Gemini Nano in Chrome)
-                                   │            │ unavailable / too long / failed / bad output
-                                   │            ▼
-                                   └──────► cloud provider ──► your server ──► OpenAI / Claude / Gemini / ...
-```
 
-For every request the router checks, in order: the **policy**, whether the provider **supports** the task, whether the model is **available** right now, whether the input **fits** its context window. Then it **runs with a timeout** and **validates** the output. Any failure moves on to the next provider. See [docs/DESIGN.md](docs/DESIGN.md).
+Requires Node 20+ on the server. Works in any modern browser; on-device runs happen where a built-in model exists (see [Where it runs](#where-it-runs-today)).
 
 ## Quick start
 
-### 1. Client
+**1. Client.** Create one instance and use it anywhere.
 
 ```ts
-import { createAI } from "nanoroute";
-import { chromeNano } from "nanoroute/chrome";
-import { cloud } from "nanoroute/cloud";
+import { createAI } from "nanoroute-ai";
+import { chromeNano } from "nanoroute-ai/chrome";
+import { cloud } from "nanoroute-ai/cloud";
 
 export const ai = createAI({
   providers: [chromeNano(), cloud({ endpoint: "/api/ai" })],
 });
+
+const { output } = await ai.summarize(articleText, { length: "short" });
 ```
 
-### 2. Server (keeps your model key secret)
+**2. Server.** One route that keeps your model key secret.
 
-Next.js route handler (`app/api/ai/route.ts`):
+Next.js (`app/api/ai/route.ts`):
 
 ```ts
-import { createHandler, openaiCompatible } from "nanoroute/server";
+import { createHandler, openaiCompatible } from "nanoroute-ai/server";
 
 export const POST = createHandler({
   model: openaiCompatible({ apiKey: process.env.OPENAI_API_KEY!, model: process.env.NANOROUTE_MODEL! }),
 });
 ```
 
-Express / Node:
+Express or plain Node:
 
 ```ts
-import { createHandler, anthropic, toNodeHandler } from "nanoroute/server";
+import { anthropic, createHandler, toNodeHandler } from "nanoroute-ai/server";
 
-app.post(
-  "/api/ai",
-  toNodeHandler(createHandler({ model: anthropic({ apiKey: process.env.ANTHROPIC_API_KEY!, model: process.env.NANOROUTE_MODEL! }) })),
-);
+const handler = createHandler({
+  model: anthropic({ apiKey: process.env.ANTHROPIC_API_KEY!, model: process.env.NANOROUTE_MODEL! }),
+});
+app.post("/api/ai", toNodeHandler(handler));
 ```
 
-`openaiCompatible` works with any OpenAI-style Chat Completions API: OpenAI, Gemini's OpenAI-compatible endpoint, Groq, Together, Ollama, vLLM. Set `baseURL` accordingly. You always pass the model id explicitly.
+Cloudflare Workers, Deno, Bun and Hono can use `handler` directly, since it's a standard `(Request) => Promise<Response>`.
 
-The handler works anywhere that speaks Web `Request`/`Response`: Next.js, Cloudflare Workers, Deno, Bun, Hono.
+`openaiCompatible` works with any OpenAI-style Chat Completions API: OpenAI, Gemini's OpenAI-compatible endpoint, Groq, Together, Ollama, vLLM. Set `baseURL` to point at it. You always pass the model id yourself; nanoroute never guesses one.
+
+### No server? On-device only
+
+```ts
+const ai = createAI({ providers: [chromeNano()] });
+```
+
+No API key and no backend: it's free, but the feature only works for users whose browser has a built-in model. Check `await ai.availability()` to decide whether to show it.
+
+## How routing works
+
+```
+ai.summarize(text)
+  └─ for each provider (on-device first, then cloud):
+       1. policy     allowed by "prefer-device" | "device-only" | "cloud-only"?
+       2. supports   can this provider do this task?
+       3. available  is the model ready right now? (cached)
+       4. fits       does the input fit the model's context window?
+       5. run        with a timeout
+       6. validate   is the output usable? (quality guard)
+     any failure → next provider
+```
+
+Every result tells you exactly what happened:
+
+```ts
+{
+  output: "…",
+  ranOn: "cloud",
+  provider: "cloud",
+  latencyMs: 812,
+  attempts: [
+    { provider: "chrome-nano", location: "device", outcome: "failed", reason: "invalid-output", detail: "…" },
+    { provider: "cloud", location: "cloud", outcome: "succeeded", latencyMs: 790 },
+  ],
+}
+```
 
 ## API
 
-Every task returns `Result<T>`:
+### Tasks
 
-```ts
-{ output: T; ranOn: "device" | "cloud"; provider: string; latencyMs: number; attempts: Attempt[] }
-```
-
-| Task | Example | Output |
+| Task | Example | `output` |
 |---|---|---|
 | `summarize` | `ai.summarize(text, { length: "short", format: "bullets" })` | `string` |
 | `rewrite` | `ai.rewrite(text, { tone: "more-formal", length: "shorter" })` | `string` |
 | `classify` | `ai.classify(text, { labels: ["work", "personal"] })` | one of your labels (typed) |
-| `extract` | `ai.extract<Receipt>(text, { schema })` | JSON matching your schema |
+| `extract` | `ai.extract<Receipt>(text, { schema })` | JSON validated against your schema |
 | `prompt` | `ai.prompt(question, { system })` | `string` |
+
+`ai.run(taskRequest)` runs a task chosen at runtime.
+
+The quality guard checks every answer: `classify` must return one of your labels, `extract` must be valid JSON matching the schema (a JSON Schema subset: `type`, `properties`, `required`, `items`, `enum`, `additionalProperties`), and text tasks must be non-empty.
 
 ### Streaming
 
 ```ts
 const s = await ai.stream.summarize(article);
-console.log(s.ranOn); // decided before the first chunk
+console.log(s.ranOn); // decided before the first chunk arrives
 for await (const chunk of s.textStream) render(chunk);
-const { latencyMs } = await s.final;
+const result = await s.final;
 ```
 
-Fallback can happen until the first chunk arrives. After that, the stream is committed to that provider.
+Available for `summarize`, `rewrite` and `prompt`. Fallback can happen until the first chunk; after that the stream is committed to that provider and errors reach both `textStream` and `final`.
 
-### Per-call options
+### Options
+
+Per call, mixed in with the task options:
 
 ```ts
-await ai.summarize(medicalNote, {
-  policy: "device-only",   // "prefer-device" (default) | "device-only" | "cloud-only"
-  deviceTimeoutMs: 10_000, // per-attempt timeouts
-  signal: controller.signal,
+await ai.summarize(note, {
+  policy: "device-only", // "prefer-device" (default) | "device-only" | "cloud-only"
+  deviceTimeoutMs: 10_000, // default 20s per on-device attempt
+  cloudTimeoutMs: 30_000, // default 60s per cloud attempt
+  signal: controller.signal, // cancel; aborts never fall back
 });
 ```
 
+The same keys can be set as defaults in `createAI({ ... })`, along with `allowDownload`, `availabilityTtlMs` and `onEvent`.
+
 ### Model downloads
 
-Chrome may report the model as `downloadable`. nanoroute **never starts a download on its own**. Offer a button and call `prepare()` from the click handler:
+Chrome may report the model as `downloadable`. nanoroute **never starts a large download on its own**. Offer a button, and call `prepare()` from the click handler (Chrome requires a user gesture):
 
 ```ts
-button.onclick = () => ai.prepare({ onProgress: (id, fraction) => showProgress(fraction) });
+button.onclick = () => ai.prepare({ onProgress: (providerId, fraction) => showProgress(fraction) });
 ```
 
 ### Stats and telemetry
@@ -120,27 +171,56 @@ ai.stats(); // { requests, device, cloud, failed, fallbacks, deviceChars, byTask
 createAI({ providers, onEvent: (e) => analytics.track(e.type, e) });
 ```
 
+nanoroute itself sends nothing anywhere. `onEvent` is a hook for your own analytics.
+
 ### Errors
 
-When nothing can complete a request, nanoroute throws `NanorouteError` with an `attempts` array explaining each provider's outcome (`unsupported`, `unavailable`, `input-too-large`, `timeout`, `error`, `invalid-output`).
+If no provider can complete a request, nanoroute throws `NanorouteError`. Its `attempts` array explains each provider's outcome: `unsupported`, `unavailable`, `input-too-large`, `timeout`, `error` or `invalid-output`.
+
+### Cleanup
+
+`chromeNano()` caches on-device sessions for speed. Call `provider.dispose()` to free them (for example, when a single-page app tears down a feature).
 
 ## Server security
 
-`createHandler` is built to be exposed to the internet:
+`createHandler` is designed to be exposed to the internet:
 
-- The open-ended `prompt` task is **off by default**, so your endpoint can't be used as a free chatbot. Enable it with `tasks: [...]`.
-- Request bodies are validated, and input and body sizes are capped (`maxInputChars`, `maxBodyBytes`).
-- `authorize(request)` lets you plug in auth and rate limiting (return `false` for 401 or any `Response`, e.g. a 429).
-- Upstream errors are logged through `onError` and never leaked to clients.
+- The open-ended `prompt` task is **off by default**, so your endpoint can't be used as a free general-purpose chatbot. Enable it with `tasks: [...]`.
+- Request bodies are validated. Inputs and bodies are size-capped (`maxInputChars`, default 32,000 characters; `maxBodyBytes`, default 256 KB), even for streamed bodies without a `Content-Length`.
+- `authorize(request)` plugs in auth and rate limiting: return `false` for a 401, or any `Response` (for example a 429).
+- Upstream errors go to `onError` and are never leaked to clients.
+- The cloud client retries once on network errors, 408, 429 and 5xx, honoring short `Retry-After` values.
+
+The handler doesn't set CORS headers. Serve it from the same origin as your app, or add CORS in your framework.
+
+## Where it runs today
+
+| Environment | Built-in model | nanoroute |
+|---|---|---|
+| Chrome desktop (Windows, macOS, Linux) on capable hardware | Gemini Nano | ✅ on-device via `nanoroute-ai/chrome` |
+| Microsoft Edge desktop | Edge's built-in model (same web APIs) | expected to work, not yet verified |
+| Safari, Firefox, Chrome on Android/iOS | none exposed to websites | ☁️ cloud fallback |
+| iPhone 15 Pro+, Apple silicon Macs (native apps) | Apple Foundation Models | planned (Swift) |
+| Recent Android flagships (native apps) | Gemini Nano via ML Kit GenAI | planned (Kotlin) |
+| Copilot+ PCs (native apps) | Phi Silica | planned |
+
+Chrome's built-in AI needs a desktop with more than 4 GB of GPU memory, or 16 GB of RAM and 4+ CPU cores, plus about 22 GB of free disk space. The Summarizer API ships in Chrome 138+, and the Prompt API is available to websites in recent Chrome releases. These requirements change often, so check [Chrome's built-in AI docs](https://developer.chrome.com/docs/ai/built-in-apis).
+
+### Trying on-device locally
+
+1. Use desktop Chrome on a machine that meets the requirements above.
+2. Open `chrome://on-device-internals` to see whether the model is downloaded.
+3. Run the demo (`npm run demo`) and click **Download on-device model** if it's offered.
+4. If the APIs still aren't available, enable `chrome://flags/#optimization-guide-on-device-model` and `chrome://flags/#prompt-api-for-gemini-nano`, then restart Chrome.
 
 ## Writing a provider
 
-A provider is a small object. This is how future platforms (and self-hosted models) plug in:
+A provider is a small object. This is how new platforms and self-hosted models plug in:
 
 ```ts
-import type { Provider } from "nanoroute";
+import type { Provider } from "nanoroute-ai";
 
-const myProvider: Provider = {
+const myModel: Provider = {
   id: "my-model",
   location: "device",
   supports: (req) => req.task !== "extract",
@@ -150,36 +230,42 @@ const myProvider: Provider = {
 };
 ```
 
-Validation, fallback, timeouts, stats and events all come from the core. Providers only produce text.
+Validation, fallback, timeouts, stats and events all come from the core. `buildPrompt(req)` gives you the same prompts every built-in provider uses.
 
-## Where on-device models exist today
+## FAQ
 
-| Platform | Built-in model | nanoroute |
-|---|---|---|
-| Chrome desktop (Windows, macOS, Linux) on capable hardware | Gemini Nano | ✅ `nanoroute/chrome` |
-| iPhone 15 Pro+, Apple silicon Macs and iPads | Apple Foundation Models | planned (Swift) |
-| Recent Android flagships | Gemini Nano (ML Kit GenAI) | planned (Kotlin) |
-| Copilot+ PCs | Phi Silica | planned |
+**Do my users need an API key?** No. End users just use your app. Only you (the developer) configure a cloud model key, on your server, and only if you want cloud fallback.
 
-Check each vendor's docs for current requirements; they change often.
+**Does it work in Safari or on phones?** Yes. Everything falls back to your cloud model there. On-device runs happen wherever a built-in model is available.
+
+**Is the on-device output as good as a big cloud model?** No, it's a small model. That's why the quality guard exists, and why `classify`, `extract`, `summarize` and `rewrite` (narrow tasks) are the sweet spot.
+
+**CommonJS?** Yes: `require("nanoroute-ai")` works, as do all subpaths.
 
 ## Development
 
 ```bash
 npm install
-npm run check   # typecheck + tests + build
-npm run demo    # demo at http://localhost:5173 (copy examples/web-demo/.env.example to .env for a real model)
+npm run check   # lint, typecheck, unit tests, build, package validation
+npm run smoke   # pack the package, install it into a fresh project, use it from ESM, CJS and TypeScript
+npm run e2e     # drive the demo in a real Chrome (set CHROME_PATH if needed)
+npm run demo    # demo at http://localhost:5173
 ```
 
-Open the demo in Chrome with built-in AI enabled to see on-device runs. In other browsers, everything falls back to the cloud.
+The demo uses a mock cloud model unless you copy `examples/web-demo/.env.example` to `.env` and add a key. See [docs/DESIGN.md](https://github.com/Somama12/nanoroute/blob/main/docs/DESIGN.md) for architecture and decisions.
 
 ## Roadmap
 
-- [x] v0.1: core router, quality guard, streaming, Chrome provider, cloud provider + server handler, demo
-- [ ] v0.2: eval harness: same tasks on every provider, publish quality/latency per task
-- [ ] v0.3: per-task routing rules learned from eval results; PII redaction before cloud
-- [ ] v0.4+: Swift package (Apple), Kotlin (Android), Windows
+- [x] v0.1: router, quality guard, streaming, Chrome provider, cloud provider and secure server handler, demo
+- [ ] Eval harness: run the same tasks on every provider and publish accuracy and latency per task
+- [ ] Translation task (Chrome's Translator API) and grounded `answer` task for RAG
+- [ ] Ollama provider for desktop apps and dev tools
+- [ ] Swift package (Apple Foundation Models), then Android and Windows
+
+## Contributing
+
+Issues and pull requests are welcome. See [CONTRIBUTING.md](https://github.com/Somama12/nanoroute/blob/main/CONTRIBUTING.md). To report a security issue, see [SECURITY.md](https://github.com/Somama12/nanoroute/blob/main/SECURITY.md).
 
 ## License
 
-[MIT](LICENSE) © 2026 Sahil Siddiqui
+[MIT](https://github.com/Somama12/nanoroute/blob/main/LICENSE) © 2026 Sahil Siddiqui

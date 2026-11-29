@@ -1,6 +1,6 @@
-import { NanorouteError, createAI, type Policy, type Result } from "nanoroute";
-import { chromeNano } from "nanoroute/chrome";
-import { cloud } from "nanoroute/cloud";
+import { NanorouteError, type Policy, type Result, createAI } from "nanoroute-ai";
+import { chromeNano } from "nanoroute-ai/chrome";
+import { cloud } from "nanoroute-ai/cloud";
 
 const ai = createAI({
   providers: [chromeNano(), cloud({ endpoint: "/api/ai" })],
@@ -29,7 +29,11 @@ downloadBtn.addEventListener("click", async () => {
   downloadBtn.disabled = true;
   try {
     // prepare() must run inside a user gesture: Chrome only downloads models after one.
-    await ai.prepare({ onProgress: (_id, f) => (downloadBtn.textContent = `Downloading… ${Math.round(f * 100)}%`) });
+    await ai.prepare({
+      onProgress: (_id, f) => {
+        downloadBtn.textContent = `Downloading… ${Math.round(f * 100)}%`;
+      },
+    });
   } finally {
     downloadBtn.disabled = false;
     downloadBtn.textContent = "Download on-device model";
@@ -52,11 +56,15 @@ function show(meta: Pick<Result<unknown>, "ranOn" | "provider" | "latencyMs" | "
   $("s-pct").textContent = s.requests ? `${Math.round((s.device / s.requests) * 100)}%` : "0%";
 }
 
+function setBusy(busy: boolean) {
+  for (const b of buttons) b.disabled = busy;
+}
+
 async function runTask(task: string) {
   const text = input.value.trim();
   if (!text) return;
   const opts = { policy: policy.value as Policy };
-  buttons.forEach((b) => (b.disabled = true));
+  setBusy(true);
   output.classList.remove("error");
   output.textContent = "";
   where.textContent = "routing…";
@@ -98,10 +106,10 @@ async function runTask(task: string) {
     where.textContent = "failed";
     where.className = "badge off";
   } finally {
-    buttons.forEach((b) => (b.disabled = false));
+    setBusy(false);
     void refreshAvailability();
   }
 }
 
-buttons.forEach((b) => b.addEventListener("click", () => runTask(b.dataset.task!)));
+for (const b of buttons) b.addEventListener("click", () => runTask(b.dataset.task!));
 void refreshAvailability();

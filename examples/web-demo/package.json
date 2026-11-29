@@ -7,9 +7,10 @@
     "build": "vite build"
   },
   "dependencies": {
-    "nanoroute": "*"
+    "nanoroute-ai": "*"
   },
   "devDependencies": {
+    "playwright-core": "^1.65.1",
     "vite": "^5.4.0"
   }
 }

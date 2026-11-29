@@ -1,5 +1,5 @@
-import { defineConfig, loadEnv, type Plugin } from "vite";
-import { anthropic, createHandler, openaiCompatible, toNodeHandler, type ModelAdapter } from "nanoroute/server";
+import { type ModelAdapter, anthropic, createHandler, openaiCompatible, toNodeHandler } from "nanoroute-ai/server";
+import { type Plugin, defineConfig, loadEnv } from "vite";
 
 /**
  * Picks the cloud model from environment variables (see .env.example).
@@ -21,7 +21,9 @@ function mockModel(): ModelAdapter {
     if (json && typeof json === "object" && "properties" in json) {
       const props = (json as { properties: Record<string, { type?: string }> }).properties;
       const sample = { string: "(mock value)", number: 0, integer: 0, boolean: false } as Record<string, unknown>;
-      return JSON.stringify(Object.fromEntries(Object.entries(props).map(([k, s]) => [k, sample[s.type ?? ""] ?? null])));
+      return JSON.stringify(
+        Object.fromEntries(Object.entries(props).map(([k, s]) => [k, sample[s.type ?? ""] ?? null])),
+      );
     }
     const labels = /Allowed labels:\n((?:- .+\n?)+)/.exec(user)?.[1];
     if (labels) return labels.split("\n")[0]!.replace(/^- /, "");
@@ -42,7 +44,9 @@ function mockModel(): ModelAdapter {
 
 function nanorouteApi(env: Record<string, string>): Plugin {
   const model = pickModel(env);
-  const handler = toNodeHandler(createHandler({ model, tasks: ["summarize", "rewrite", "extract", "classify", "prompt"] }));
+  const handler = toNodeHandler(
+    createHandler({ model, tasks: ["summarize", "rewrite", "extract", "classify", "prompt"] }),
+  );
   return {
     name: "nanoroute-api",
     configureServer(server) {

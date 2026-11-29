@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { NanorouteError, createAI, type NanorouteEvent } from "../src/index.js";
+import { NanorouteError, type NanorouteEvent, createAI } from "../src/index.js";
 import { collect, fake } from "./helpers.js";
 
 describe("routing", () => {
@@ -22,7 +22,11 @@ describe("routing", () => {
 
     const r = await ai.summarize("text");
     expect(r.ranOn).toBe("cloud");
-    expect(r.attempts[0]).toMatchObject({ provider: "dev", outcome: "skipped", reason: "unavailable", detail: "unavailable" });
+    expect(r.attempts[0]).toMatchObject({
+      provider: "dev",
+      outcome: "skipped",
+      reason: "unavailable",
+    });
     expect(device.calls).toHaveLength(0);
   });
 
@@ -104,7 +108,11 @@ describe("routing", () => {
 
   it("does not pass call options to providers as task options", async () => {
     const device = fake({ id: "dev", location: "device" });
-    await createAI({ providers: [device] }).summarize("t", { length: "short", policy: "device-only", deviceTimeoutMs: 999 });
+    await createAI({ providers: [device] }).summarize("t", {
+      length: "short",
+      policy: "device-only",
+      deviceTimeoutMs: 999,
+    });
     expect(device.calls[0]?.options).toEqual({ length: "short" });
   });
 });
@@ -134,7 +142,9 @@ describe("quality guard", () => {
     };
     const device = fake({ id: "dev", location: "device", reply: '{"amount":"twelve"}' });
     const cloud = fake({ id: "cloud", location: "cloud", reply: '```json\n{"amount":12.5,"store":"Kroger"}\n```' });
-    const r = await createAI({ providers: [device, cloud] }).extract<{ amount: number; store: string }>("receipt", { schema });
+    const r = await createAI({ providers: [device, cloud] }).extract<{ amount: number; store: string }>("receipt", {
+      schema,
+    });
     expect(r.output).toEqual({ amount: 12.5, store: "Kroger" });
     expect(r.ranOn).toBe("cloud");
   });
@@ -259,5 +269,27 @@ describe("robustness", () => {
     };
     const cloud = fake({ id: "cloud", location: "cloud", reply: "c" });
     expect((await createAI({ providers: [device, cloud] }).summarize("t")).ranOn).toBe("cloud");
+  });
+});
+
+describe("misbehaving providers", () => {
+  it("skips a provider whose supports() throws", async () => {
+    const weird = fake({ id: "dev", location: "device" });
+    weird.supports = () => {
+      throw new Error("bad provider");
+    };
+    const cloud = fake({ id: "cloud", location: "cloud", reply: "c" });
+    const r = await createAI({ providers: [weird, cloud] }).summarize("t");
+    expect(r.ranOn).toBe("cloud");
+    expect(r.attempts[0]).toMatchObject({ outcome: "skipped", reason: "unsupported", detail: "bad provider" });
+  });
+});
+
+describe("attempt details", () => {
+  it("explains why a downloadable model was skipped", async () => {
+    const device = fake({ id: "dev", location: "device", availability: "downloadable" });
+    const cloud = fake({ id: "cloud", location: "cloud", reply: "c" });
+    const r = await createAI({ providers: [device, cloud] }).summarize("t");
+    expect(r.attempts[0]).toMatchObject({ reason: "unavailable", detail: "downloadable" });
   });
 });

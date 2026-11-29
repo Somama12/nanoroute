@@ -6,7 +6,8 @@ export class StatsTracker {
   record(task: TaskName, outcome: Location | "failed", opts: { fellBack: boolean; deviceChars?: number }): void {
     const s = this.s;
     s.requests++;
-    const byTask = (s.byTask[task] ??= { device: 0, cloud: 0, failed: 0 });
+    const byTask = s.byTask[task] ?? { device: 0, cloud: 0, failed: 0 };
+    s.byTask[task] = byTask;
     byTask[outcome]++;
     if (outcome === "failed") s.failed++;
     else s[outcome]++;

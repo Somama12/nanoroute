@@ -3,10 +3,12 @@ import type { AddressInfo } from "node:net";
 import { describe, expect, it, vi } from "vitest";
 import { createAI } from "../src/index.js";
 import { cloud } from "../src/providers/cloud.js";
-import { anthropic, createHandler, openaiCompatible, toNodeHandler, type ModelAdapter } from "../src/server/index.js";
+import { type ModelAdapter, anthropic, createHandler, openaiCompatible, toNodeHandler } from "../src/server/index.js";
 import { collect } from "./helpers.js";
 
-function echoModel(overrides: Partial<ModelAdapter> = {}): ModelAdapter & { seen: Array<{ system: string; user: string }> } {
+function echoModel(
+  overrides: Partial<ModelAdapter> = {},
+): ModelAdapter & { seen: Array<{ system: string; user: string }> } {
   const seen: Array<{ system: string; user: string }> = [];
   return {
     id: "echo",
@@ -35,7 +37,9 @@ const post = (body: unknown, init: RequestInit = {}) =>
 describe("createHandler", () => {
   it("serves a task", async () => {
     const model = echoModel();
-    const res = await createHandler({ model })(post({ task: "summarize", input: "text", options: { length: "short" } }));
+    const res = await createHandler({ model })(
+      post({ task: "summarize", input: "text", options: { length: "short" } }),
+    );
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ output: "cloud says hi" });
     expect(model.seen[0]?.user).toContain("text");
@@ -81,12 +85,11 @@ describe("createHandler", () => {
   it("streams NDJSON", async () => {
     const res = await createHandler({ model: echoModel() })(post({ task: "summarize", input: "x", stream: true }));
     expect(res.headers.get("content-type")).toContain("application/x-ndjson");
-    const lines = (await res.text()).trim().split("\n").map((l) => JSON.parse(l));
-    expect(lines).toEqual([
-      { type: "delta", text: "cloud " },
-      { type: "delta", text: "says hi" },
-      { type: "done" },
-    ]);
+    const lines = (await res.text())
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l));
+    expect(lines).toEqual([{ type: "delta", text: "cloud " }, { type: "delta", text: "says hi" }, { type: "done" }]);
   });
 });
 
@@ -223,12 +226,109 @@ describe("model adapters", () => {
   });
 
   it("surfaces upstream HTTP errors", async () => {
-    const m = openaiCompatible({ apiKey: "k", model: "m", fetch: async () => new Response("rate limited", { status: 429 }) });
+    const m = openaiCompatible({
+      apiKey: "k",
+      model: "m",
+      fetch: async () => new Response("rate limited", { status: 429 }),
+    });
     await expect(m.complete(args)).rejects.toThrow(/429/);
   });
 
   it("requires an explicit model id", () => {
     expect(() => openaiCompatible({ apiKey: "k", model: "" })).toThrow(/model/);
     expect(() => anthropic({ apiKey: "k", model: "" })).toThrow(/model/);
+  });
+});
+
+describe("hardening", () => {
+  it("retries a 503 once, then succeeds", async () => {
+    let calls = 0;
+    const provider = cloud({
+      endpoint: "http://x/api/ai",
+      fetch: async () => (++calls === 1 ? new Response("busy", { status: 503 }) : Response.json({ output: "ok" })),
+    });
+    const r = await createAI({ providers: [provider] }).summarize("x");
+    expect(r.output).toBe("ok");
+    expect(calls).toBe(2);
+  });
+
+  it("retries network errors but not client errors", async () => {
+    let net = 0;
+    const flaky = cloud({
+      endpoint: "http://x/api/ai",
+      fetch: async () => {
+        if (++net === 1) throw new TypeError("fetch failed");
+        return Response.json({ output: "ok" });
+      },
+    });
+    expect((await createAI({ providers: [flaky] }).summarize("x")).output).toBe("ok");
+
+    let bad = 0;
+    const invalid = cloud({
+      endpoint: "http://x/api/ai",
+      fetch: async () => {
+        bad++;
+        return Response.json({ error: { message: "nope" } }, { status: 400 });
+      },
+    });
+    await expect(createAI({ providers: [invalid] }).summarize("x")).rejects.toThrow(/400: nope/);
+    expect(bad).toBe(1);
+  });
+
+  it("caps streamed request bodies that have no Content-Length", async () => {
+    const big = new ReadableStream<Uint8Array>({
+      start(c) {
+        for (let i = 0; i < 10; i++) c.enqueue(new TextEncoder().encode("x".repeat(100)));
+        c.close();
+      },
+    });
+    const req = new Request("http://t", { method: "POST", body: big, duplex: "half" } as RequestInit);
+    const res = await createHandler({ model: echoModel(), maxBodyBytes: 500 })(req);
+    expect(res.status).toBe(413);
+  });
+
+  it("toNodeHandler rejects oversized bodies with 413", async () => {
+    const server = createServer(toNodeHandler(createHandler({ model: echoModel() }), { maxBodyBytes: 100 }));
+    await new Promise<void>((resolve) => server.listen(0, resolve));
+    const { port } = server.address() as AddressInfo;
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}/api/ai`, {
+        method: "POST",
+        body: JSON.stringify({ task: "summarize", input: "x".repeat(500) }),
+      });
+      expect(res.status).toBe(413);
+    } finally {
+      server.close();
+    }
+  });
+});
+
+describe("toNodeHandler with a body parser (Express)", () => {
+  it("reuses req.body that express.json() already parsed", async () => {
+    const written: Uint8Array[] = [];
+    let status = 0;
+    const res = {
+      statusCode: 0,
+      headersSent: false,
+      writableFinished: false,
+      setHeader() {},
+      write(chunk: Uint8Array) {
+        written.push(chunk);
+      },
+      end() {
+        status = res.statusCode;
+      },
+      on() {},
+    };
+    const req = {
+      method: "POST",
+      url: "/api/ai",
+      headers: { host: "app.test", "content-type": "application/json", "content-length": "999" },
+      body: { task: "summarize", input: "parsed already" },
+      async *[Symbol.asyncIterator]() {},
+    };
+    await toNodeHandler(createHandler({ model: echoModel() }))(req, res);
+    expect(status).toBe(200);
+    expect(JSON.parse(new TextDecoder().decode(written[0]))).toEqual({ output: "cloud says hi" });
   });
 });

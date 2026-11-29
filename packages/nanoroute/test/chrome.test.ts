@@ -15,15 +15,20 @@ function stream(chunks: string[]): ReadableStream<string> {
   });
 }
 
-function installLanguageModel(opts: { availability?: string; reply?: string; inputQuota?: number } = {}) {
+function installLanguageModel(
+  opts: { availability?: string; reply?: string; contextWindow?: number; promptError?: Error } = {},
+) {
   const created: Array<{ system?: string }> = [];
-  const prompts: Array<{ input: string; constraint?: unknown }> = [];
+  const prompts: Array<{ input: string; constraint?: unknown; omit?: boolean }> = [];
   const makeSession = (system?: string): any => ({
-    inputQuota: opts.inputQuota,
-    prompt: vi.fn(async (input: string, o?: { responseConstraint?: unknown }) => {
-      prompts.push({ input, constraint: o?.responseConstraint });
-      return opts.reply ?? "nano reply";
-    }),
+    contextWindow: opts.contextWindow,
+    prompt: vi.fn(
+      async (input: string, o?: { responseConstraint?: unknown; omitResponseConstraintInput?: boolean }) => {
+        prompts.push({ input, constraint: o?.responseConstraint, omit: o?.omitResponseConstraintInput });
+        if (opts.promptError) throw opts.promptError;
+        return opts.reply ?? "nano reply";
+      },
+    ),
     promptStreaming: vi.fn(() => stream(["na", "no"])),
     clone: vi.fn(async () => makeSession(system)),
     destroy: vi.fn(),
@@ -41,9 +46,7 @@ function installLanguageModel(opts: { availability?: string; reply?: string; inp
 }
 
 afterEach(() => {
-  delete G.LanguageModel;
-  delete G.Summarizer;
-  delete G.Rewriter;
+  for (const key of ["LanguageModel", "Summarizer", "Rewriter"]) Reflect.deleteProperty(G, key);
 });
 
 describe("chromeNano", () => {
@@ -64,6 +67,7 @@ describe("chromeNano", () => {
     const r = await ai.classify("Trip to Kyoto", { labels: ["work", "travel"] });
     expect(r).toMatchObject({ output: "travel", ranOn: "device", provider: "chrome-nano" });
     expect(prompts[0]?.constraint).toEqual({ type: "string", enum: ["work", "travel"] });
+    expect(prompts[0]?.omit).toBe(true);
   });
 
   it("reuses a base session per system prompt and clones per request", async () => {
@@ -81,7 +85,10 @@ describe("chromeNano", () => {
       availability: vi.fn(async () => "available"),
       create: vi.fn(async () => ({ summarize, summarizeStreaming: () => stream(["s"]), destroy: vi.fn() })),
     };
-    const r = await createAI({ providers: [chromeNano()] }).summarize("long text", { format: "bullets", length: "short" });
+    const r = await createAI({ providers: [chromeNano()] }).summarize("long text", {
+      format: "bullets",
+      length: "short",
+    });
     expect(r.output).toBe("short summary");
     expect((G.Summarizer as any).create).toHaveBeenCalledWith(
       expect.objectContaining({ type: "key-points", format: "markdown", length: "short" }),
@@ -104,13 +111,34 @@ describe("chromeNano", () => {
   });
 
   it("routes oversized inputs to the cloud", async () => {
-    installLanguageModel({ inputQuota: 100 });
+    installLanguageModel({ contextWindow: 100 });
     const nano = chromeNano();
     await nano.prepare!({});
     const cloud = fake({ id: "cloud", location: "cloud", reply: "cloud" });
     const r = await createAI({ providers: [nano, cloud] }).summarize("word ".repeat(500), { policy: "prefer-device" });
     expect(r.ranOn).toBe("cloud");
     expect(r.attempts[0]?.reason).toBe("input-too-large");
+  });
+
+  it("treats Chrome's QuotaExceededError as input-too-large and falls back", async () => {
+    installLanguageModel({ promptError: new DOMException("too big", "QuotaExceededError") });
+    const cloud = fake({ id: "cloud", location: "cloud", reply: '"work"' });
+    const r = await createAI({ providers: [chromeNano(), cloud] }).classify("x", { labels: ["work", "fun"] });
+    expect(r.ranOn).toBe("cloud");
+    expect(r.attempts[0]).toMatchObject({ outcome: "failed", reason: "input-too-large" });
+  });
+
+  it("reuses Summarizer instances across calls", async () => {
+    const create = vi.fn(async () => ({
+      summarize: async () => "s",
+      summarizeStreaming: () => stream(["s"]),
+      destroy: vi.fn(),
+    }));
+    G.Summarizer = { availability: vi.fn(async () => "available"), create };
+    const ai = createAI({ providers: [chromeNano()] });
+    await ai.summarize("a");
+    await ai.summarize("b");
+    expect(create).toHaveBeenCalledTimes(1);
   });
 
   it("reports download progress from prepare()", async () => {

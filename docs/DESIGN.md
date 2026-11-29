@@ -1,5 +1,7 @@
 # nanoroute design
 
+Package: [`nanoroute-ai`](https://www.npmjs.com/package/nanoroute-ai). Entry points: `nanoroute-ai` (core), `nanoroute-ai/chrome`, `nanoroute-ai/cloud`, `nanoroute-ai/server`.
+
 ## Problem
 
 AI compute is scarce and expensive, yet most everyday requests (summarize this, tag that, rewrite this email) are small tasks. Meanwhile, browsers and operating systems now ship small language models on the device: Gemini Nano in Chrome and Android, Apple's on-device foundation model, and Phi Silica on Copilot+ PCs. Each has a different API, different hardware requirements, and different quality. Developers who want "on-device when possible, cloud otherwise" must handle detection, routing, fallback and validation per platform.
@@ -67,7 +69,7 @@ stream: true → application/x-ndjson
 
 - **Coverage.** Only newer, higher-end devices have built-in models; cloud fallback carries much of the traffic for now.
 - **Quality variance.** Different local models behave differently on the same prompt. The v0.2 eval harness exists to measure this per task.
-- **Platform churn.** Built-in AI APIs are new and change often. All access is feature-detected, and legacy availability strings are normalized.
+- **Platform churn.** Built-in AI APIs are new and change often. All access is feature-detected, legacy availability strings and quota property names are normalized, and Chrome's `QuotaExceededError` is mapped to an `input-too-large` fallback. Edge implements the same web APIs with its own model, so the Chrome provider is expected to work there too.
 - **Platform competition.** Google and Microsoft offer routing within their own stacks. nanoroute's position is the cross-platform layer.
 
 ## Roadmap

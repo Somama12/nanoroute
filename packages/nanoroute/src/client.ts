@@ -1,5 +1,5 @@
 import { AttemptError, NanorouteError, describeError } from "./errors.js";
-import { abortReason, createAttemptSignal, raceAbort, type AttemptSignal } from "./internal/abort.js";
+import { type AttemptSignal, abortReason, createAttemptSignal, raceAbort } from "./internal/abort.js";
 import { StatsTracker } from "./internal/stats.js";
 import { TEXT_TASKS } from "./request.js";
 import type {
@@ -123,10 +123,17 @@ export function createAI(config: ClientConfig): AI {
     req: TaskRequest,
     allowDownload: boolean,
   ): Promise<{ reason: FallbackReason; detail?: string } | null> {
-    if (!p.supports(req)) return { reason: "unsupported" };
+    try {
+      if (!p.supports(req)) return { reason: "unsupported" };
+    } catch (err) {
+      return { reason: "unsupported", detail: describeError(err) };
+    }
     const avail = await getAvailability(p, req);
     const downloadOk = allowDownload && (avail === "downloadable" || avail === "downloading");
-    if (avail !== "available" && !downloadOk) return { reason: "unavailable", detail: avail };
+    if (avail !== "available" && !downloadOk) {
+      // Only mention the state when it adds information (e.g. "downloadable").
+      return avail === "unavailable" ? { reason: "unavailable" } : { reason: "unavailable", detail: avail };
+    }
     try {
       if (p.fits && !(await p.fits(req))) return { reason: "input-too-large" };
     } catch {
@@ -411,7 +418,8 @@ export function createAI(config: ClientConfig): AI {
               signal: opts?.signal,
               onProgress: (f) => opts?.onProgress?.(p.id, f),
             }).finally(() => {
-              for (const key of availabilityCache.keys()) if (key.startsWith(`${p.id}\u0000`)) availabilityCache.delete(key);
+              for (const key of availabilityCache.keys())
+                if (key.startsWith(`${p.id}\u0000`)) availabilityCache.delete(key);
             }),
           ),
       );

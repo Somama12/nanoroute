@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>nanoroute demo</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #fafaf9;
+        --card: #ffffff;
+        --text: #1c1917;
+        --muted: #78716c;
+        --border: #e7e5e4;
+        --device: #0f766e;
+        --device-bg: #ccfbf1;
+        --cloud: #9a3412;
+        --cloud-bg: #ffedd5;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #0c0a09;
+          --card: #1c1917;
+          --text: #f5f5f4;
+          --muted: #a8a29e;
+          --border: #292524;
+          --device: #5eead4;
+          --device-bg: #134e4a;
+          --cloud: #fdba74;
+          --cloud-bg: #431407;
+        }
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        font: 15px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif;
+        background: var(--bg);
+        color: var(--text);
+      }
+      main { max-width: 760px; margin: 0 auto; padding: 40px 20px 80px; }
+      h1 { font-size: 26px; margin: 0 0 4px; }
+      .sub { color: var(--muted); margin: 0 0 28px; }
+      .card {
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        padding: 18px;
+        margin-bottom: 16px;
+      }
+      .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+      .label { font-size: 13px; color: var(--muted); margin-bottom: 8px; }
+      textarea {
+        width: 100%;
+        min-height: 140px;
+        resize: vertical;
+        font: inherit;
+        color: inherit;
+        background: transparent;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 10px;
+      }
+      button, select {
+        font: inherit;
+        color: inherit;
+        background: transparent;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 7px 12px;
+        cursor: pointer;
+      }
+      button:hover:not(:disabled) { border-color: var(--muted); }
+      button:disabled { opacity: 0.5; cursor: default; }
+      .badge {
+        display: inline-block;
+        border-radius: 999px;
+        padding: 2px 10px;
+        font-size: 13px;
+        font-weight: 600;
+      }
+      .device { color: var(--device); background: var(--device-bg); }
+      .cloud { color: var(--cloud); background: var(--cloud-bg); }
+      .off { color: var(--muted); background: var(--border); }
+      #output { white-space: pre-wrap; min-height: 24px; margin: 12px 0 0; }
+      .meta { font-size: 13px; color: var(--muted); margin-top: 10px; }
+      .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; text-align: center; }
+      .stat b { display: block; font-size: 22px; }
+      .stat span { font-size: 12px; color: var(--muted); }
+      .error { color: #dc2626; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>nanoroute</h1>
+      <p class="sub">Same button. On-device when your browser has a built-in model, cloud when it doesn't.</p>
+
+      <div class="card">
+        <div class="row" style="justify-content: space-between">
+          <div>
+            <div class="label">Built-in model (Gemini Nano in Chrome)</div>
+            <span id="avail" class="badge off">checking…</span>
+          </div>
+          <button id="download" hidden>Download on-device model</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="label">Input</div>
+        <textarea id="input">Hi team, quick update on the Q3 launch. Design finished the new onboarding screens on Tuesday and engineering started integration yesterday. The main risk is the payments migration, which is blocked on a vendor API key we expect by Friday. If it slips past next Wednesday we'll need to move the launch date. Please send me any blockers by Thursday noon so I can update leadership. Thanks, Priya</textarea>
+        <div class="row" style="margin-top: 12px">
+          <button data-task="summarize">Summarize</button>
+          <button data-task="rewrite">Make formal</button>
+          <button data-task="classify">Classify</button>
+          <button data-task="extract">Extract fields</button>
+          <span style="flex: 1"></span>
+          <select id="policy" title="Routing policy">
+            <option value="prefer-device">prefer-device</option>
+            <option value="device-only">device-only</option>
+            <option value="cloud-only">cloud-only</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="row"><span id="where" class="badge off">waiting</span><span id="latency" class="meta" style="margin: 0"></span></div>
+        <div id="output"></div>
+        <div id="attempts" class="meta"></div>
+      </div>
+
+      <div class="card stats">
+        <div class="stat"><b id="s-total">0</b><span>requests</span></div>
+        <div class="stat"><b id="s-device">0</b><span>on-device</span></div>
+        <div class="stat"><b id="s-cloud">0</b><span>cloud</span></div>
+        <div class="stat"><b id="s-pct">0%</b><span>stayed local</span></div>
+      </div>
+    </main>
+    <script type="module" src="/main.ts"></script>
+  </body>
+</html>

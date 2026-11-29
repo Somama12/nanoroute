@@ -1,0 +1,19 @@
+{
+  "name": "nanoroute-monorepo",
+  "private": true,
+  "description": "One SDK for on-device AI with automatic cloud fallback",
+  "workspaces": [
+    "packages/*",
+    "examples/*"
+  ],
+  "scripts": {
+    "build": "npm run build -w nanoroute",
+    "typecheck": "npm run typecheck -w nanoroute",
+    "test": "npm run test -w nanoroute",
+    "check": "npm run typecheck && npm run test && npm run build",
+    "demo": "npm run build && npm run dev -w @nanoroute/web-demo"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

@@ -4,7 +4,7 @@
   "description": "Run AI tasks on built-in on-device models (Gemini Nano in Chrome, more coming) with automatic, validated cloud fallback.",
   "type": "module",
   "sideEffects": false,
-  "license": "UNLICENSED",
+  "license": "MIT",
   "keywords": [
     "ai",
     "llm",

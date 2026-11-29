@@ -179,3 +179,7 @@ Open the demo in Chrome with built-in AI enabled to see on-device runs. In other
 - [ ] v0.2: eval harness: same tasks on every provider, publish quality/latency per task
 - [ ] v0.3: per-task routing rules learned from eval results; PII redaction before cloud
 - [ ] v0.4+: Swift package (Apple), Kotlin (Android), Windows
+
+## License
+
+[MIT](LICENSE) © 2026 Sahil Siddiqui

@@ -17,6 +17,24 @@ const { output, ranOn } = await ai.summarize(email);
 
 <sub>The included demo app. The on-device screenshot uses Chrome's built-in AI APIs with a simulated model, as in the browser tests.</sub>
 
+## Tested on the real Gemini Nano
+
+All 16 tests in the [live test page](https://somama12.github.io/nanoroute/) pass against Chrome's built-in Gemini Nano (Chrome 157, MacBook Pro, `device-only` policy, so nothing could fall back to the cloud):
+
+| Task | Result | Typical latency |
+|---|---|---|
+| `classify` (support tickets, sentiment) | 5/5 correct | 160–260 ms |
+| `prompt` (short answer) | correct | ~170 ms |
+| `rewrite` (tone, custom instructions) | 2/2 | 0.7–0.8 s |
+| `extract` (receipt, event invite) | 2/2 exact values | 0.7–1.1 s |
+| `summarize` (paragraph, bullets) | 2/2 | 1–2.4 s |
+| Streaming | real deltas (42 chunks for a summary) | first chunk well under 1 s |
+| Oversized input | correctly routed to the cloud | – |
+
+The very first call took about 57 s because Chrome was still downloading the model. After that, every call ran in about a second or less. The Rewriter API wasn't present in this Chrome (it's still in origin trial), so nanoroute automatically used the Prompt API instead.
+
+Open the test page in your own Chrome to reproduce these numbers.
+
 ## Why
 
 - **Lower AI bills.** Every request that runs on the user's device costs you nothing.

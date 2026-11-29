@@ -18,3 +18,4 @@ First public release of `nanoroute-ai`.
 - `nanoroute-ai/server`: Web-standard handler with request validation, size limits, an auth hook and `prompt` disabled by default; `openaiCompatible` and `anthropic` adapters; `toNodeHandler` for Node and Express.
 - ESM and CommonJS builds with type definitions.
 - Demo app, unit tests, a packed-package smoke test and browser end-to-end tests.
+- Live real-model test page (GitHub Pages). Verified 16/16 on Chrome's built-in Gemini Nano (Chrome 157, macOS).

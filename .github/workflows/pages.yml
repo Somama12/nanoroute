@@ -27,7 +27,7 @@ jobs:
       - run: npm ci
       - run: npm run build -w nanoroute-ai
       - run: npm run build -w @nanoroute/nano-test
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: examples/nano-test/dist
 
